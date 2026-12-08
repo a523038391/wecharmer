@@ -87,6 +87,8 @@ class WaitContainerBillV2Tests(unittest.TestCase):
         payload = self.api.create_waitcontainerbillv2.call_args.args[1]
         item = payload["details"][0]
         self.assertEqual(item["waitApplyContainerId"], 101)
+        self.assertEqual(item["supplierInventoryWarehouse"], 3)
+        self.assertNotIn("supplierInventoryWarehouse", payload)
         self.assertEqual(item["purchaseOrderDetailId"], 501)
         self.assertEqual(item["waitContainerQuantity"], 120)
         self.assertEqual(item["oneBoxLoadQuantity"], 24)
@@ -111,7 +113,7 @@ class WaitContainerBillV2Tests(unittest.TestCase):
 
     def test_pagination_preserves_same_sku_different_details_and_filters_other_orders(self):
         self.inventory.page_supplierinventory.return_value = response({
-            "items": [inventory_item(), inventory_item(702, 502, attributeTag=2)], "hasNextPages": False})
+            "items": [inventory_item(), inventory_item(702, 502, attributeTag=2, supplierInventoryWarehouse=2)], "hasNextPages": False})
         self.api.page_waitapplycontainer.side_effect = [
             response({"items": [pool_item(), pool_item(999, purchaseOrderId=99)], "hasNextPages": True}),
             response({"items": [pool_item(102, 502, attributeTag=2)], "hasNextPages": False})]
@@ -119,6 +121,7 @@ class WaitContainerBillV2Tests(unittest.TestCase):
         self.assertEqual(result["waitApplyContainerIds"], [101, 102])
         payload = self.api.create_waitcontainerbillv2.call_args.args[1]
         self.assertEqual([item["waitContainerQuantity"] for item in payload["details"]], [120, 120])
+        self.assertEqual([item["supplierInventoryWarehouse"] for item in payload["details"]], [3, 2])
         self.assertTrue(all("inStorageType" not in item for item in payload["details"]))
         self.api.waitcontainerbillv2_askapprove.assert_called_once_with(self.params["cookies"], 1000)
 

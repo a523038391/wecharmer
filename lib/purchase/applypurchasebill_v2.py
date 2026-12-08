@@ -88,7 +88,12 @@ class ApplyPurchaseBillv2:
                 "packingMethodRemark": "",
                 "sampleUsageId": None,
                 "sampleUsageName": None,
-                "status": 2
+                "status": 2,
+                "platformId": 31,
+                "platformName": "抖音",
+                "warehouseType": 2,
+                "orderModeConfigId": 7,
+                "orderMode": "地狱模式"
             }
             details.append(purchaseBillDetails_dict)
 
@@ -111,4 +116,4 @@ class ApplyPurchaseBillv2:
 
 if __name__ == '__main__':
     cookies = Login.loginWecharmer()
-    ApplyPurchaseBillv2().create_applypurchasebillv2_link(cookies, 161,"LIPENG", 2, "",217, "V123-109","2026-08","2026-12-30")
+    ApplyPurchaseBillv2().create_applypurchasebillv2_link(cookies, 161,"LIPENG", 2, "",217, "B101-003","2026-08","2026-12-30")

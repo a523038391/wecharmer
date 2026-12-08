@@ -184,6 +184,7 @@ class WaitContainerBillv2:
 
             items_dict = {
                 "waitApplyContainerId": item["id"],
+                "supplierInventoryWarehouse": stock["supplierInventoryWarehouse"],
                 "waitContainerQuantity": waitContainerQuantity,
                 "overseasWarehouseListingMethod": 1,
                 "shopId": stock["shopId"], "shopAccount": stock["shopAccount"],
@@ -224,7 +225,7 @@ if __name__ == '__main__':
     # waitcontainer_data = WaitContainerBillv2().create_waitContainer_supplier_v2_link(
     #     cookies, shopId=161, shopAccount="LIPENG", warehouseId=129,
     #     operateDivisionId=5, operaterId=303, operaterName="李朋", purchaserId=303,
-    #     product_code="A5-181", salesPlanDate="2026-08", expectedShelfDate="2027-02-20",
+    #     product_code="B101-003", salesPlanDate="2026-08", expectedShelfDate="2027-02-20",
     #     supplierId=920, companyId=29)
     # print(waitcontainer_data)
 
@@ -245,9 +246,9 @@ if __name__ == '__main__':
         "operaterId": 303,
         "operaterName": "李朋",
         "purchaserId": 303,
-        "product_code": "B101-003",
+        "product_code": "A5-181",
         "salesPlanDate": "2026-08",
-        "expectedShelfDate": "2027-02-20"
+        "expectedShelfDate": "2027-03-20"
     }
 
     # 四组仅供应商和公司主体不同，第三、四组自行填写。

@@ -238,6 +238,6 @@ if __name__ == '__main__':
     #Stockv2().purchase_order_link(cookies, 161,"LIPENG", 129, 5, 303, "李朋", 303,"A5-181", "2026-08", "2026-12-30", 6,
     #                                              30)
     #按箱入库上架
-    Stockv2().purchase_order_box_link(cookies, 161,"LIPENG", 150, 5, 303, "李朋", 303,"A5-181", "2026-08", "2026-12-30", 6,
+    Stockv2().purchase_order_box_link(cookies, 162,"LIPENG_US", 150, 5, 303, "李朋", 303,"A5-181", "2026-08", "2027-01-30", 6,
                                                   30)
 

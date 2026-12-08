@@ -27,6 +27,7 @@
 - 用户最新要求入仓类型 `inStorageType` 放在排柜主单 payload 中，不放在 `details` 明细中。
 - 新版待排柜另有 `create_waitContainer_supplier_fba_v2_link` 入口，复用同一链路实现。FBA 目的仓类型为 3、`isNeedFnSku=True`，调用示例店铺为 `shopId=162`、`shopAccount="LIPENG_US"`；海外仓目的仓类型为 2、`isNeedFnSku=False`。Wayfair 入仓类型及名称仅用于海外仓场景。
 - FBA 平台仓场景的主单 `inStorageType`、`inStorageTypeName` 和明细 `packageSticker` 均传 `None`（JSON null）。
+- 2026-10-27 已核对最新头程 Swagger：创建待排柜的每条 `details` 明细新增 `supplierInventoryWarehouse`，直接取对应库存记录的同名字段，不放主单，也不增加链路方法入参。
 
 ## 表达方式
 
