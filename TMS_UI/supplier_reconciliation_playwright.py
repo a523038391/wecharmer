@@ -604,11 +604,15 @@ def approve_supplier_bills(flow: TmsFlow, bills: list[dict]) -> list[dict]:
     return approved
 
 
+def open_pending_sources(flow: TmsFlow) -> None:
+    flow.open(RECONCILIATION_PAGE)
+    flow.page.get_by_role("tab", name=re.compile(r"^(待入账|待对账)\s*[（(]")).click()
+
+
 def maintain_business_dates(
     flow: TmsFlow, order_code: str, service_orders: dict[str, str], supplier_name: str,
 ) -> tuple[str, dict[str, date]]:
-    flow.open(RECONCILIATION_PAGE)
-    flow.page.get_by_role("tab", name=re.compile(r"^(待入账|待对账)\s*[（(]")).click()
+    open_pending_sources(flow)
     today = datetime.now(BEIJING_TIME).date()
     flow.logger.log(f"{order_code} 查询 {supplier_name} 的三张首次结算服务单")
     plan = []
@@ -672,7 +676,7 @@ def main(client_profile: int, platform_profile: int, supplier_profile: int) -> N
 
 
 if __name__ == "__main__":
-    # 【供应商对账】下单 → 派单 → 接单 → 海运放舱 → 三类服务异常流转 → 履约 → 填写实际业务日期 → 生成对账单 → 维护费用 → 核对提交 → 平台审批。
+    # 【供应商对账】下单 → 派单 → 接单前归集 → 接单 → 海运放舱 → 三类服务异常流转 → 履约 → 填写实际业务日期 → 生成对账单 → 维护费用 → 核对提交 → 平台审批。
     # 客户端：1 = 小番薯公司，2 = 小番薯子公司
     # 平台端：1 = 李朋，2 = 管理员
     # 供应商：1 = 浙江酷普家居有限公司，2 = 浙江梦晨家纺有限公司

@@ -222,12 +222,12 @@ if __name__ == '__main__':
     cookies = Login.loginWecharmer()
 
     # 与验货链路使用同一组入参，排柜固定值直接写在 booking_payload 中。
-    # waitcontainer_data = WaitContainerBillv2().create_waitContainer_supplier_v2_link(
-    #     cookies, shopId=161, shopAccount="LIPENG", warehouseId=129,
-    #     operateDivisionId=5, operaterId=303, operaterName="李朋", purchaserId=303,
-    #     product_code="B101-003", salesPlanDate="2026-08", expectedShelfDate="2027-02-20",
-    #     supplierId=920, companyId=29)
-    # print(waitcontainer_data)
+    waitcontainer_data = WaitContainerBillv2().create_waitContainer_supplier_v2_link(
+        cookies, shopId=161, shopAccount="LIPENG", warehouseId=129,
+        operateDivisionId=5, operaterId=303, operaterName="李朋", purchaserId=303,
+        product_code="B101-003", salesPlanDate="2026-08", expectedShelfDate="2027-03-20",
+        supplierId=920, companyId=29)
+    print(waitcontainer_data)
 
     # FBA 平台仓：需要时改用这个入口，避免一次运行同时创建两套采购链路。
     # waitcontainer_data = WaitContainerBillv2().create_waitContainer_supplier_fba_v2_link(
@@ -237,31 +237,31 @@ if __name__ == '__main__':
     #     supplierId=920, companyId=29)
     # print(waitcontainer_data)
 
-    # 四组共用的参数
-    base_params = {
-        "shopId": 161,
-        "shopAccount": "LIPENG",
-        "warehouseId": 129,
-        "operateDivisionId": 5,
-        "operaterId": 303,
-        "operaterName": "李朋",
-        "purchaserId": 303,
-        "product_code": "A5-181",
-        "salesPlanDate": "2026-08",
-        "expectedShelfDate": "2027-03-20"
-    }
+    # # 四组共用的参数
+    # base_params = {
+    #     "shopId": 161,
+    #     "shopAccount": "LIPENG",
+    #     "warehouseId": 129,
+    #     "operateDivisionId": 5,
+    #     "operaterId": 303,
+    #     "operaterName": "李朋",
+    #     "purchaserId": 303,
+    #     "product_code": "A5-181",
+    #     "salesPlanDate": "2026-08",
+    #     "expectedShelfDate": "2027-03-20"
+    # }
+    #
+    # # 四组仅供应商和公司主体不同，第三、四组自行填写。
+    # params_list = [
+    #     {**base_params, "supplierId": 920, "companyId": 29},
+    #     {**base_params, "supplierId": 6, "companyId": 2},
+    #     {**base_params, "supplierId": 112, "companyId": 29},
+    #     {**base_params, "supplierId": 113, "companyId": 30}
+    # ]
 
-    # 四组仅供应商和公司主体不同，第三、四组自行填写。
-    params_list = [
-        {**base_params, "supplierId": 920, "companyId": 29},
-        {**base_params, "supplierId": 6, "companyId": 2},
-        {**base_params, "supplierId": 112, "companyId": 29},
-        {**base_params, "supplierId": 113, "companyId": 30}
-    ]
 
-
-    waitcontainer_data = WaitContainerBillv2().create_waitContainer_supplier_batch_v2_link(
-        cookies,
-        params_list
-    )
-    print(waitcontainer_data)
+    # waitcontainer_data = WaitContainerBillv2().create_waitContainer_supplier_batch_v2_link(
+    #     cookies,
+    #     params_list
+    # )
+    # print(waitcontainer_data)

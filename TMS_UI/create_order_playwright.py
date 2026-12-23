@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 import argparse
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
 from datetime import datetime
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
@@ -27,12 +27,14 @@ def run_create_order(
     *,
     client_page: Page | None = None,
     container_no: str | None = None,
+    order_scope: ExitStack | None = None,
 ) -> tuple[str, str]:
     from create_order_dispatch_playwright import (
         BEIJING_TIME,
         ClientOrderFlow,
         StepLogger,
         choose_client_account,
+        execution_lock,
         make_reference,
         role_context,
     )
@@ -44,10 +46,14 @@ def run_create_order(
     print(f"本次下单客户：{account.customer}", flush=True)
     print(f"本次唯一客户参考号：{reference}", flush=True)
     context = role_context(browser, settings, "客户端") if client_page is None else nullcontext(client_page)
-    with context as page:
-        client = ClientOrderFlow(page, settings, active_logger, account.customer)
-        client.sign_in(account.credentials, "客户端", "/client-portal/order")
-        order_code = client.create_order(reference, business_day, container_no=container_no)
+    with ExitStack() as creation_scope:
+        # 完整链路把锁保留到派单、履约或对账结束。
+        lock_scope = creation_scope if order_scope is None else order_scope
+        lock_scope.enter_context(execution_lock(reference))
+        with context as page:
+            client = ClientOrderFlow(page, settings, active_logger, account.customer)
+            client.sign_in(account.credentials, "客户端", "/client-portal/order")
+            order_code = client.create_order(reference, business_day, container_no=container_no)
     return order_code, reference
 
 
@@ -70,7 +76,6 @@ def main(client_profile: int) -> None:
         Settings,
         UncertainSubmissionError,
         configured_value,
-        execution_lock,
         load_local_config,
     )
 
@@ -87,10 +92,9 @@ def main(client_profile: int) -> None:
         try:
             browser = playwright.chromium.launch(headless=settings.headless, slow_mo=settings.slow_mo)
             print("仅创建订单：不会执行平台派单和供应商接单。", flush=True)
-            with execution_lock():
-                order_code, reference = run_create_order(
-                    browser, settings, local_config, client_profile=client_profile
-                )
+            order_code, reference = run_create_order(
+                browser, settings, local_config, client_profile=client_profile
+            )
             print(f"订单创建完成：{order_code} / {reference}", flush=True)
         except UncertainSubmissionError as error:
             print(f"[结果不确定，已停止] {error}", flush=True)

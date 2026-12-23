@@ -253,8 +253,8 @@ if __name__ == '__main__':
     cookies = Login.loginWecharmer()
     Inspectionv2().inspection_purchaseorder_report(cookies, 161,"LIPENG", 129,
                                                   5,
-                                                  569,"金全", 303, "B101-003",
-                                                  "2026-08", "2027-02-20", 112,
+                                                  320,"宋梦辉", 303, "A5-181",
+                                                  "2026-08", "2027-03-20", 112,
                                                  30)
 
     # params = load_parameters()

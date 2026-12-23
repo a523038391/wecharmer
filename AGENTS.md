@@ -28,6 +28,14 @@
 - 新版待排柜另有 `create_waitContainer_supplier_fba_v2_link` 入口，复用同一链路实现。FBA 目的仓类型为 3、`isNeedFnSku=True`，调用示例店铺为 `shopId=162`、`shopAccount="LIPENG_US"`；海外仓目的仓类型为 2、`isNeedFnSku=False`。Wayfair 入仓类型及名称仅用于海外仓场景。
 - FBA 平台仓场景的主单 `inStorageType`、`inStorageTypeName` 和明细 `packageSticker` 均传 `None`（JSON null）。
 - 2026-10-27 已核对最新头程 Swagger：创建待排柜的每条 `details` 明细新增 `supplierInventoryWarehouse`，直接取对应库存记录的同名字段，不放主单，也不增加链路方法入参。
+- 已排柜 v2 独立入口为 `lib/container/arrangecontainerbill_v2.py` 中的 `ArrangeContainerBillv2`，复用待排柜链路；也可从已有待排柜 ID 和采购单号列表创建。创建接口为 `/api/arrangecontainerv2/alreadycontainer/create`，已排柜明细使用待排柜明细 ID、剩余数量/箱数/体积/重量。按用户最新要求，创建成功后依次提交（`status=2`）并推送三方仓，前一步接口失败则停止，不自动重试或补充货件。推送 payload 中的船公司、预约单号由用户按仓库要求填写。
+- 用户后续明确指定页面“创建货件”使用 PUT `/api/arrangecontainerv2/alreadycontainer/thirdwarehouse/createproduct`，创建已排柜并提交后调用它。Swagger 描述该接口为推送 SKU 信息、创建仓库 SKU 映射；`thirdwarehouse/push` 是另一个创建三方仓入库单的接口，当前链路不自动调用它。
+- 已排柜后续步骤顺序：提交 → createproduct → PUT `attachment/markattachmentcomplete`（`id`、`attachmentCompleteStatus=1`）→ POST `/api/inspection/auto/generate/byalreadycontainer`。最后一步无请求参数，触发自动生成验货申请任务，不代表任务已执行完成；前一步失败不继续。
+- 在自动生成验货申请的触发请求成功后，继续 POST `/api/inspection/auto/generate/byrequire` 触发自动生成验货报告，同样无请求参数、不增加等待重查；两步均只确认触发接口成功，不代表后台任务已完成。
+- 用户最新要求货件实际创建成功后才继续后续步骤。createproduct 返回成功后，GET `/api/arrangecontainerv2/alreadycontainer/pushthirdwarehouse` 查询当前已排柜 ID 的结果；仅在存在当前单据记录且全部 `isPushed=True` 时继续标记附件和触发验货。无记录或失败立即停止并输出 `unPushReson`，不自动循环重试。此成功确认优先于此前不增加客户端业务校验的约定。
+- 用户要求创建货件接口返回成功后固定等待 10 秒，再查询货件实际结果；创建接口失败时不等待、不继续。
+- 用户后续将当前海外仓的创建货件步骤改为 PUT `/api/arrangecontainerv2/alreadycontainer/confirmallocate`，入参为实际已排柜 `id` 和随机 `stockInBillCode`（`lipeng` 加 10 位随机数字）。海外仓确认接口业务成功后直接标记附件并触发验货，不再调用 createproduct、等待或检查三方仓 `isPushed`。FBA 原分支保留，其 `allocateShipmentData` 需要真实货件分配数据，不随机编造。
+- 用户最新要求：海外仓 confirmallocate 请求成功后，每 5 秒通过已排柜分页接口查询当前单据 `alreadyContainerBillStatus`，状态 4（待装柜发货）或 5（已发货）才继续后续步骤；60 秒内仍未成功则报错停止，不重复提交 confirmallocate。此要求覆盖上一条海外仓不等待的说明。
 
 ## 表达方式
 

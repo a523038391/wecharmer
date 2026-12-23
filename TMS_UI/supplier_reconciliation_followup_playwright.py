@@ -270,9 +270,13 @@ def declare_post_fee(flow: TmsFlow, bill: dict, row: Locator, number: str, servi
         choose_fee_type(flow, original, code)
     expect(selected_bill).to_have_text(code, timeout=flow.settings.timeout_ms)
     catalog = result_of(loaded.value, f"读取 {number} 后置费用目录")
-    choices = sorted({item["name"] for item in (catalog.get("items") or []) if item.get("name")})
+    first_fee_types = {str(item.get("feeTypeId")) for item in (catalog.get("firstExpenseTypes") or [])}
+    choices = sorted({
+        item["name"] for item in (catalog.get("items") or [])
+        if item.get("name") and str(item.get("id")) not in first_fee_types
+    })
     if not choices:
-        raise AssertionError(f"{number} 无可用后置费用类型")
+        raise AssertionError(f"{number} 无首次结算尚未使用的后置费用类型")
     line = form.locator(".declaration-line")
     expect(line).to_have_count(1)
     fill_expense_line(flow, line, choice(choices), datetime.now(BEIJING_TIME).date(), f"QA-POST-{number}")
@@ -280,13 +284,15 @@ def declare_post_fee(flow: TmsFlow, bill: dict, row: Locator, number: str, servi
         with flow.page.expect_response(
             lambda r: r.request.method == "POST" and urlsplit(r.url).path.endswith(f"{EXPENSE_PATH}/submit"),
             timeout=max(35_000, flow.settings.timeout_ms),
-        ) as submitted, flow.page.expect_response(
-            lambda r: r.request.method == "POST" and urlsplit(r.url).path.endswith(f"{EXPENSE_PATH}/save"),
-            timeout=flow.settings.timeout_ms,
-        ) as saved:
-            flow.click_text(form, "button", "提交后置费用申报", "后置费用表单缺少提交入口")
-        draft = result_of(saved.value, f"{number} 保存后置费用")
-        sent = saved.value.request.post_data_json
+        ) as submitted:
+            with flow.page.expect_response(
+                lambda r: r.request.method == "POST" and urlsplit(r.url).path.endswith(f"{EXPENSE_PATH}/save"),
+                timeout=flow.settings.timeout_ms,
+            ) as saved:
+                flow.click_text(form, "button", "提交后置费用申报", "后置费用表单缺少提交入口")
+            saved_response = saved.value
+            draft = result_of(saved_response, f"{number} 保存后置费用")
+            sent = saved_response.request.post_data_json
         result = result_of(submitted.value, f"{number} 提交后置费用")
         if (
             str(sent.get("serviceOrderId")) != service_id
@@ -494,12 +500,12 @@ def main(client_profile: int, platform_profile: int, supplier_profile: int) -> N
 
 
 if __name__ == "__main__":
-    # 【对账后续】下单 → 派单 → 接单 → 海运放舱 → 三类服务异常流转 → 履约 → 供应商对账 → 原单审批 → 调增调减自动生效 → 原单金额核对 → 后置费用申报 → 平台送审 → 自动审批 → 待入账金额核对。
+    # 【对账后续】下单 → 派单 → 接单前归集 → 接单 → 海运放舱 → 三类服务异常流转 → 履约 → 供应商对账 → 原单审批 → 调增调减自动生效 → 原单金额核对 → 后置费用申报 → 平台送审 → 自动审批 → 待入账金额核对。
     # 客户端：1 = 小番薯公司，2 = 小番薯子公司
     # 平台端：1 = 李朋，2 = 管理员
     # 供应商：1 = 浙江酷普家居有限公司，2 = 浙江梦晨家纺有限公司，3 = 浙江小家电有限公司
     main(
         client_profile=1,
         platform_profile=2,
-        supplier_profile=3,
+        supplier_profile=1,
     )

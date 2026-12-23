@@ -23,6 +23,7 @@ from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
+from hashlib import sha256
 import os
 from pathlib import Path
 import re
@@ -298,7 +299,10 @@ class TmsFlow:
         for index in range(items.count()):
             item = items.nth(index)
             heading = first_visible(item.locator(".ant-form-item-label label"))
-            if heading is not None and normalize(heading.inner_text()).rstrip(":：") == normalize(label):
+            if heading is None:
+                continue
+            title = first_visible(heading.locator(".app-title-row > :not(.app-title-caption)"))
+            if normalize((title or heading).inner_text()).rstrip(":：") == normalize(label):
                 return item
         raise AssertionError(f"缺少表单字段「{label}」")
 
@@ -471,17 +475,7 @@ class ClientOrderFlow(TmsFlow):
         for label, value in (("运输方式", "水路运输"), ("报关类型", "口岸报关")):
             expect(self.form_item(export, label).locator(".ant-select-selection-item")).to_contain_text(value)
 
-        clearance = self.section(modal, "清关委托信息")
-        self.choose(clearance, "目的国家 / 地区", "美国")
-        self.choose(clearance, "清关口岸", f"{DISCHARGE_PORT[0]} · {DISCHARGE_PORT[1]}", search=DISCHARGE_PORT[0])
-        self.fill(clearance, 'input[aria-label="集装箱号"]', container_no, "集装箱号")
-        radio = require_visible(
-            clearance.get_by_role("radio", name=CLEARANCE_SERVICE, exact=True),
-            f"缺少清关服务「{CLEARANCE_SERVICE}」",
-            self.settings.timeout_ms,
-        )
-        radio.check()
-        expect(radio).to_be_checked()
+        self._fill_clearance(modal, container_no)
 
         self.logger.log("填写联系人、联系电话、联系邮箱和测试备注")
         for label, value in (
@@ -494,6 +488,42 @@ class ClientOrderFlow(TmsFlow):
         errors = [text for text in modal.locator(".ant-form-item-explain-error").all_inner_texts() if text.strip()]
         if errors:
             raise AssertionError("订单表单校验失败：" + "；".join(dict.fromkeys(errors)))
+
+    def _fill_clearance(self, modal: Locator, container_no: str) -> None:
+        clearance = self.section(modal, "清关委托信息")
+        self.choose(clearance, "目的国家 / 地区", "美国")
+        bond = self.form_item(clearance, "是否借用牛马物流 Bond").get_by_role("radio", name="是", exact=True)
+        bond.check(timeout=self.settings.timeout_ms)
+        expect(bond).to_be_checked()
+        self.choose(clearance, "清关口岸", f"{DISCHARGE_PORT[0]} · {DISCHARGE_PORT[1]}", search=DISCHARGE_PORT[0])
+        self.fill(clearance, 'input[aria-label="集装箱号"]', container_no, "集装箱号")
+        radio = require_visible(
+            clearance.get_by_role("radio", name=CLEARANCE_SERVICE, exact=True),
+            f"缺少清关服务「{CLEARANCE_SERVICE}」",
+            self.settings.timeout_ms,
+        )
+        radio.check()
+        expect(radio).to_be_checked()
+
+        goods = self.section(modal, "进口商品资料")
+        category_name = "真皮沙发"
+        self.fill(goods, 'input[aria-label="商品品名"]', f"自动化测试{category_name}", "商品品名")
+        self.choose(goods, "原产国", "中国")
+        category = self.form_item(goods, "商品所属品类").locator(".ant-select")
+        category.locator(".ant-select-selector").click()
+        search = category.get_by_role("combobox")
+        search.fill(category_name)
+        list_id = search.get_attribute("aria-controls")
+        popup = self.page.locator(".ant-select-dropdown:visible").filter(
+            has=self.page.locator(f'[role="listbox"][id="{list_id}"]'),
+        )
+        option = popup.locator(OPTION_ITEMS).filter(
+            has_text=re.compile(rf"(?:^|[\s/／>›·-]){category_name}(?:\s*[（(]Y2-E1-S1[）)])?\s*$"),
+        )
+        expect(option).to_have_count(1, timeout=self.settings.timeout_ms)
+        option.click()
+        expect(category.locator(".ant-select-selection-item")).to_contain_text(category_name)
+        self.logger.log("已填写清关 Bond 为是及进口商品资料")
 
     def _add_attachments(self, modal: Locator, reference: str) -> None:
         with tempfile.TemporaryDirectory(prefix="tms-order-fixtures-") as directory:
@@ -568,7 +598,7 @@ class PlatformDispatchFlow(TmsFlow):
         dialog = self._open_dispatch(row)
         expect(dialog).to_contain_text(order_code)
         expect(dialog).to_contain_text(reference)
-        self._prepare_dispatch(dialog, supplier_name)
+        self._prepare_dispatch(dialog, supplier_name, reference)
         self.logger.log(f"平台仅提交一次确认派单，订单 {order_code} / {reference}")
         self.click_text(dialog, "button", "确认派单", "未找到确认派单按钮")
         try:
@@ -623,7 +653,7 @@ class PlatformDispatchFlow(TmsFlow):
                 return require_visible(row, f"未找到「{service}」的派单行", self.settings.timeout_ms)
         raise AssertionError(f"未找到「{service}」的派单行")
 
-    def _prepare_dispatch(self, dialog: Locator, supplier_name: str) -> None:
+    def _prepare_dispatch(self, dialog: Locator, supplier_name: str, reference: str) -> None:
         self.logger.log("勾选订舱/海运、报关和清关三项派单行")
         for service in SERVICES:
             row = self._dispatch_row(dialog, service)
@@ -636,7 +666,71 @@ class PlatformDispatchFlow(TmsFlow):
         self._choose_dispatch(dialog, SERVICES[0], "临时外采", capacity=True)
         for service in SERVICES:
             self._choose_dispatch(dialog, service, supplier_name)
+        self._fill_platform_clearance(dialog, reference)
+        self._assign_clearance_bond(dialog)
         expect(dialog.get_by_role("button", name="确认派单", exact=True)).to_be_enabled()
+
+    def _assign_clearance_bond(self, dialog: Locator) -> None:
+        pending = dialog.get_by_text("待平台指定借用 Bond", exact=True)
+        if not pending.is_visible():
+            return
+        timeout = self.settings.timeout_ms
+        dialog.get_by_role("button", name="指定 Bond", exact=True).click(timeout=timeout)
+        label = "按 IOR 或 EIN 搜索启用的 Bond"
+        control = self.form_item(dialog, label).locator(".ant-select")
+        combo = control.get_by_role("combobox")
+        control.locator(".ant-select-selector").click(timeout=timeout)
+        expect(combo).to_have_attribute("aria-expanded", "true", timeout=timeout)
+        popup_id = combo.get_attribute("aria-controls") or combo.get_attribute("aria-owns")
+        if not popup_id:
+            raise AssertionError("无法定位启用 Bond 的候选列表")
+        popup = self.page.locator(".ant-select-dropdown:visible").filter(
+            has=self.page.locator(f'[role="listbox"][id="{popup_id}"]'),
+        )
+        options = popup.locator(OPTION_ITEMS)
+        require_visible(options, "派单没有可选的启用 Bond", timeout)
+        if options.count() > 1:
+            # 多个候选时优先使用该测试链路原先选用的 IOR。
+            options = options.and_(self.page.locator('[ior="EVERPEACE COMMERCE LLC"]'))
+            if options.count() != 1:
+                raise AssertionError("派单未能在多个启用 Bond 中唯一匹配 EVERPEACE COMMERCE LLC")
+        options.click(timeout=timeout)
+        save = dialog.get_by_role("button", name=re.compile(r"^确\s*认\s*并\s*保\s*存$"))
+        expect(save).to_be_enabled(timeout=timeout)
+        save.click(timeout=timeout)
+        expect(combo).to_be_hidden(timeout=timeout)
+        expect(pending).to_be_hidden(timeout=timeout)
+        self.logger.log("清关借用 Bond 已指定并保存")
+
+    def _fill_platform_clearance(self, dialog: Locator, reference: str) -> None:
+        customer_tab = dialog.get_by_role("tab", name=re.compile("客户委托"))
+        platform_tab = dialog.get_by_role("tab", name=re.compile("平台委托"))
+        customer_tab.click()
+        customer_panel = dialog.get_by_role("tabpanel", name=re.compile("客户委托"))
+        customer_box_label = customer_panel.locator("th.ant-descriptions-item-label").filter(
+            has_text=re.compile(r"^\s*集装箱号\s*$"),
+        )
+        customer_box = require_visible(
+            customer_box_label.locator("xpath=following-sibling::td[1]"),
+            "客户委托未显示集装箱号",
+            self.settings.timeout_ms,
+        )
+        customer_container = customer_box.inner_text().strip().upper()
+        if not customer_container:
+            raise AssertionError("客户委托缺少集装箱号，无法区分两套清关资料")
+
+        platform_tab.click()
+        platform_panel = dialog.get_by_role("tabpanel", name=re.compile("平台委托"))
+        platform_container = make_container()
+        while platform_container == customer_container:
+            platform_container = make_container()
+        self.fill(platform_panel, 'input[aria-label="集装箱号"]', platform_container, "平台委托集装箱号")
+
+        with tempfile.TemporaryDirectory(prefix="tms-dispatch-clearance-") as directory:
+            path = Path(directory) / f"平台清关附件-{reference}-测试.pdf"
+            write_fixture(path, reference, "PLATFORM IMPORT CLEARANCE")
+            self.upload(platform_panel, "清关附件", path)
+        self.logger.log(f"清关平台委托已填写独立箱号 {platform_container}，并上传平台清关附件")
 
     def _choose_dispatch(self, dialog: Locator, service: str, choice: str, *, capacity: bool = False) -> None:
         row = self._dispatch_row(dialog, service)
@@ -1020,17 +1114,14 @@ def choose_client_account(
 
 
 @contextmanager
-def execution_lock() -> Iterator[None]:
-    """在系统临时目录加跨进程锁，防止本机并发重复写入。"""
-    path = Path(tempfile.gettempdir()) / "tms-create-order-dispatch-playwright.lock"
+def execution_lock(reference: str) -> Iterator[None]:
+    """按客户参考号加本机跨进程锁。"""
+    key = sha256(reference.strip().upper().encode("utf-8")).hexdigest()
+    path = Path(tempfile.gettempdir()) / f"tms-order-{key}.lock"
     lock = path.open("a+b")
     acquired = False
     try:
-        lock.seek(0)
-        if lock.read(1) != b"1":
-            lock.seek(0)
-            lock.write(b"1")
-            lock.flush()
+        # Windows 可以锁定空文件中的字节区域，无需在加锁前读写锁文件。
         lock.seek(0)
         try:
             if os.name == "nt":
@@ -1043,7 +1134,7 @@ def execution_lock() -> Iterator[None]:
                 fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
             acquired = True
         except OSError:
-            raise RuntimeError("本机已有一条 TMS 创建订单流程正在运行，已阻止并发执行") from None
+            raise RuntimeError(f"本机已有流程正在处理订单 {reference}，已阻止同一订单并发执行") from None
         yield
     finally:
         try:
@@ -1117,7 +1208,7 @@ EXCEPTION_CLIENT_PAGE = "/client-portal/exception-orders"
 
 
 def choose_first_empty(flow: TmsFlow, form: Locator, label: str) -> None:
-    expect(form.locator(".ant-form-item-label label").filter(has_text=re.compile(rf"^{re.escape(label)}$"))).to_be_visible(timeout=flow.settings.timeout_ms)
+    expect(form).to_be_visible(timeout=flow.settings.timeout_ms)
     control = flow.form_item(form, label).locator(".ant-select")
     selected = control.locator(".ant-select-selection-item")
     if any(value.strip() for value in selected.all_inner_texts()):
@@ -1179,9 +1270,13 @@ def process_exception(flow: TmsFlow, record: dict, status: str, status_name: str
     form = flow.page.get_by_role("dialog", name="处理订单异常", exact=True)
     expect(form.get_by_text(re.compile(re.escape(code))).first).to_be_visible(timeout=flow.settings.timeout_ms)
     choose_first_empty(flow, form, "跟进人")
-    status_item = flow.form_item(form, "处理状态").locator(".ant-select-selection-item")
-    if status_item.inner_text().strip() != status_name:
-        flow.choose(form, "处理状态", status_name)
+    status_label = "处理后状态"
+    if first_visible(form.get_by_text(status_label, exact=True)) is None:
+        status_label = "处理状态"
+    selection = flow.form_item(form, status_label).locator(".ant-select-selection-item")
+    selected = first_visible(selection)
+    if selected is None or normalize(selected.inner_text()) != normalize(status_name):
+        flow.choose(form, status_label, status_name)
     for field, value in fields.items():
         flow.fill(flow.form_item(form, field), "textarea", value, field)
     return save_exception(
@@ -1274,12 +1369,19 @@ def run_execute(
     with role_context(browser, settings, "客户端") as client_page, ExitStack() as retained:
         order_code, reference = run_create_order(
             browser, settings, local_config, logger, client_profile=client_profile,
-            client_page=client_page, container_no=container_no,
+            client_page=client_page, container_no=container_no, order_scope=retained,
         )
         platform_page = retained.enter_context(role_context(browser, settings, "平台端"))
         platform = PlatformDispatchFlow(platform_page, settings, logger)
         platform.sign_in(platform_account.credentials, "平台端", "/order/order")
         service_orders = platform.dispatch(reference, order_code, supplier_account.name)
+
+        if fulfill and reconcile is not None:
+            from supplier_reconciliation_playwright import collect_bills, open_pending_sources
+
+            platform.logger.log(f"{order_code} 接单前归集已符合条件的供应商对账数据")
+            open_pending_sources(platform)
+            collect_bills(platform)
 
         with role_context(browser, settings, "供应商端") as page:
             supplier = SupplierAcceptFlow(page, settings, logger)
@@ -1375,17 +1477,16 @@ def main(
             browser = playwright.chromium.launch(headless=settings.headless, slow_mo=settings.slow_mo)
             if args.execute or args.fulfill:
                 print("将创建订单、派单并接单。" + ("接单后继续履约。" if args.fulfill else ""), flush=True)
-                with execution_lock():
-                    run_execute(
-                        browser,
-                        settings,
-                        local_config,
-                        client_profile,
-                        platform_profile,
-                        supplier_profile,
-                        fulfill=args.fulfill,
-                        reconcile=reconcile,
-                    )
+                run_execute(
+                    browser,
+                    settings,
+                    local_config,
+                    client_profile,
+                    platform_profile,
+                    supplier_profile,
+                    fulfill=args.fulfill,
+                    reconcile=reconcile,
+                )
             else:
                 run_check(browser, settings)
         except UncertainSubmissionError as error:

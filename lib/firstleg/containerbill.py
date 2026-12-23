@@ -12,6 +12,8 @@ import requests
 import random
 
 from conf.baseconfig import waveecharmer_Host
+from interface.firstleg.containerbill_v2_api import ContainerBillv2_Api
+from lib.container.waitcontainerbill_v2 import WaitContainerBillv2
 from lib.firstleg.deliverybill import DeliveryBill
 from lib.firstleg.inspection import Inspection
 from lib.firstleg.loadingadvice import LoadingAdvice
@@ -197,35 +199,37 @@ class ContainerBill:
         return resp
 
     def create_containerbill_link(self, cookies, sourceCodes, sourceBillType, vouchingClerkId, vouchingClerkName,
-                                  customsDeclarationSubId
+                                  customsDeclarationSubId, deliveryBillIds=None
                                   ):
 
 
         # 查询出货单
-        deliveryBillIds=[]
-        for sourceCode in sourceCodes:
+        if deliveryBillIds is None:
+            deliveryBillIds = []
+            for sourceCode in sourceCodes:
 
-            url = f"{waveecharmer_Host}/api/deliverybill/page?deliveryBillStates=1,2,3,4&sorts=%7B%22field%22:%22id%22,%22order%22:%22desc%22%7D&sourceCodes=%22{sourceCode}%22&pageIndex=1&pageSize=10"
-            DeliveryBill_resp = DeliveryBill().query_deliverybill(url, cookies)
-            deliveryBillId = json.loads(DeliveryBill_resp.text)['result']["items"][0]["id"]
-            print(deliveryBillId)
+                url = f"{waveecharmer_Host}/api/deliverybill/page?deliveryBillStates=1,2,3,4&sorts=%7B%22field%22:%22id%22,%22order%22:%22desc%22%7D&sourceCodes=%22{sourceCode}%22&pageIndex=1&pageSize=10"
+                DeliveryBill_resp = DeliveryBill().query_deliverybill(url, cookies)
+                deliveryBillId = json.loads(DeliveryBill_resp.text)['result']["items"][0]["id"]
+                print(deliveryBillId)
 
-            deliveryBillIds.append(deliveryBillId)
+                deliveryBillIds.append(deliveryBillId)
 
 
 
         # 创建货柜列表
         ContainerBill_resp = ContainerBill().create_containerbill(cookies, sourceBillType, vouchingClerkId,
                                                                   vouchingClerkName, deliveryBillIds)
-        containerBillCode = json.loads(ContainerBill_resp.text)['result']["containerBillCode"]
-        containerBillid = json.loads(ContainerBill_resp.text)['result']['id']
+        containerBill_result = WaitContainerBillv2._get_result(ContainerBill_resp, "创建货柜")
+        containerBillCode = containerBill_result["containerBillCode"]
+        containerBillid = containerBill_result["id"]
 
         containerBill_data = {"containerBillCode": containerBillCode, "containerBillid": containerBillid}
 
         # 查询生成报关合同维度
         declaration_contract_resp = ContainerBill().get_declaration_contract(cookies,
                                                                              containerBill_data["containerBillid"])
-        declaration_contract_result = json.loads(declaration_contract_resp.text)["result"]
+        declaration_contract_result = WaitContainerBillv2._get_result(declaration_contract_resp, "查询报关合同维度")
 
         # 生成报关合同
         declaration_contract_payload = {
@@ -244,10 +248,11 @@ class ContainerBill:
                         "overseasReceiver": declaration_contract_result["companyAndSupplierList"][0][
                             "overseasReceiver"],
                         "customsDeclarationSubId": customsDeclarationSubId,
-                        "customsDeclarationSubName": "浙江微诚",
+                        "customsDeclarationSubName": "微诚" if customsDeclarationSubId == 2 else "浙江微诚",
                         "contractGroupTag": 1,
-                        "declarationCurrency": "CNY",
-                        "preDeclarationCurrency": "CNY"
+                        "purchaseOrderId": declaration_contract_result["companyAndSupplierList"][0].get("purchaseOrderId") or 0,
+                        "declarationCurrency": declaration_contract_result["companyAndSupplierList"][0].get("declarationCurrency") or "USD",
+                        "preDeclarationCurrency": declaration_contract_result["companyAndSupplierList"][0].get("declarationCurrency") or "USD"
                     }
                 ]
             }
@@ -258,7 +263,10 @@ class ContainerBill:
         declaration_contract_resp = ContainerBill().create_declaration_contract(cookies, declaration_contract_payload)
         declaration_contract_result = json.loads(declaration_contract_resp.text)
 
-        if declaration_contract_result["errorMessage"]!= None:
+        # 仅在缺少报关折扣配置时补配置，其他错误直接交给下方失败处理
+        if (declaration_contract_result.get("status", 200) != 200
+                and "未获取到" in (declaration_contract_result.get("errorMessage") or "")
+                and "报关折扣配置" in (declaration_contract_result.get("errorMessage") or "")):
 
             declarationdiscount_payload = {
                 "year": self.year,
@@ -266,14 +274,21 @@ class ContainerBill:
                 "companyId": customsDeclarationSubId,
                 "discount": 0.5
             }
-            ContainerBill().create_declarationdiscount(cookies,declarationdiscount_payload)
-            ContainerBill().create_declaration_contract(cookies, declaration_contract_payload)
+            discount_resp = ContainerBill().create_declarationdiscount(cookies, declarationdiscount_payload)
+            discount_result = json.loads(discount_resp.text)
+            if not discount_resp.ok or discount_result.get("status", 200) != 200 or discount_result.get("success") is False:
+                raise ValueError(f"货柜 {containerBillid}（{containerBillCode}）生成报关折扣失败：{discount_resp.text}")
+            declaration_contract_resp = ContainerBill().create_declaration_contract(cookies, declaration_contract_payload)
+            declaration_contract_result = json.loads(declaration_contract_resp.text)
 
-
-
+        if (not declaration_contract_resp.ok or declaration_contract_result.get("status", 200) != 200
+                or declaration_contract_result.get("success") is False):
+            raise ValueError(f"货柜 {containerBillid}（{containerBillCode}）生成报关合同失败：{declaration_contract_resp.text}")
         # 获取出口日期
         export_date_resp = ContainerBill().get_conservancy_export_date(cookies, containerBill_data["containerBillid"])
-        export_date_result = json.loads(export_date_resp.text)["result"]
+        export_date_result = WaitContainerBillv2._get_result(export_date_resp, f"货柜 {containerBillid} 查询出口日期")
+        if not export_date_result:
+            raise ValueError(f"货柜 {containerBillid} 未查询到报关合同出口日期，停止后续流程")
 
         # 生成出口日期
         export_date_payload = [
@@ -291,12 +306,16 @@ class ContainerBill:
             }
         ]
 
-        ContainerBill().create_conservancy_export_date(cookies, containerBill_data["containerBillid"],
-                                                       export_date_payload)
+        export_resp = ContainerBill().create_conservancy_export_date(cookies, containerBill_data["containerBillid"],
+                                                                    export_date_payload)
+        WaitContainerBillv2._get_result(export_resp, f"货柜 {containerBillid} 保存出口日期")
 
         # 获取报告单号
         conservancy_result = ContainerBill().get_conservancy_declaration(cookies, containerBill_data["containerBillid"])
-        declarationContractId = json.loads(conservancy_result.text)["result"][0]["id"]
+        declaration_items = WaitContainerBillv2._get_result(conservancy_result, f"货柜 {containerBillid} 查询报关单号")
+        if not declaration_items:
+            raise ValueError(f"货柜 {containerBillid} 未查询到报关合同，停止后续流程")
+        declarationContractId = declaration_items[0]["id"]
 
         # 填写报关单号
         conservancy_payload = [
@@ -305,16 +324,21 @@ class ContainerBill:
                 "declarationContractId": declarationContractId
             }
         ]
-        ContainerBill().create_conservancy_declaration(cookies, containerBill_data["containerBillid"],
-                                                       conservancy_payload)
+        declaration_resp = ContainerBill().create_conservancy_declaration(cookies, containerBill_data["containerBillid"],
+                                                                         conservancy_payload)
+        WaitContainerBillv2._get_result(declaration_resp, f"货柜 {containerBillid} 填写报关单号")
 
         # 清关维护
+        refresh_resp = ContainerBillv2_Api().refresh_clearance_batch(cookies, containerBillid, 1)
+        WaitContainerBillv2._get_result(refresh_resp, f"货柜 {containerBillid} 刷新暂估清关税率")
         conservancy_payload = {
             "currency": "CNY",
-            "amount": 99,
-            "clearanceApportionmentMethod": 1
+            "amount": 138000,
+            "clearanceApportionmentMethod": 4
         }
-        ContainerBill().conservancy_clearance_batch(cookies, containerBill_data["containerBillid"], conservancy_payload)
+        clearance_resp = ContainerBill().conservancy_clearance_batch(
+            cookies, containerBill_data["containerBillid"], conservancy_payload)
+        WaitContainerBillv2._get_result(clearance_resp, f"货柜 {containerBillid} 清关维护")
 
         # 保存暂估费用
         estimated_batch_payload = [
@@ -330,8 +354,9 @@ class ContainerBill:
                 "settlementAgentName": "货代名称"
             }
         ]
-        ContainerBill().create_conservancy_estimated_batch(cookies, containerBill_data["containerBillid"],
-                                                           estimated_batch_payload)
+        estimated_resp = ContainerBill().create_conservancy_estimated_batch(cookies, containerBill_data["containerBillid"],
+                                                                           estimated_batch_payload)
+        WaitContainerBillv2._get_result(estimated_resp, f"货柜 {containerBillid} 保存暂估费用")
         # 保存结算费用
         settlement_batch_payload = [
             {
@@ -414,8 +439,11 @@ class ContainerBill:
                 "settlementAgentName": "货代名称"
             }
         ]
-        ContainerBill().create_conservancy_settlement_batch(cookies, containerBill_data["containerBillid"],
-                                                            settlement_batch_payload)
+        refresh_resp = ContainerBillv2_Api().refresh_clearance_batch(cookies, containerBillid, 2)
+        WaitContainerBillv2._get_result(refresh_resp, f"货柜 {containerBillid} 刷新结算清关税率")
+        settlement_resp = ContainerBill().create_conservancy_settlement_batch(cookies, containerBill_data["containerBillid"],
+                                                                             settlement_batch_payload)
+        WaitContainerBillv2._get_result(settlement_resp, f"货柜 {containerBillid} 保存结算费用")
         return containerBill_data
 
     def stockupbill_containerBill_link(self, cookies, sourceBillCategory, sourceType, shopId, warehouseId,
